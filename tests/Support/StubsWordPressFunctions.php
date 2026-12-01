@@ -755,6 +755,19 @@ if (!function_exists('update_option')) {
     }
 }
 
+if (!function_exists('delete_option')) {
+    function delete_option($name)
+    {
+        if (!array_key_exists($name, $GLOBALS['framework_test_options'] ?? [])) {
+            return false;
+        }
+
+        unset($GLOBALS['framework_test_options'][$name]);
+
+        return true;
+    }
+}
+
 if (!function_exists('get_site_option')) {
     function get_site_option($name, $default = false)
     {

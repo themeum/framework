@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.1]
+
+### Fixed
+
+- `Option::get()` no longer returns another site's value after `switch_to_blog()`.
+  The in-memory option cache was keyed by option name only, so once a value was
+  cached for one site, every other site in the same request got that value. This
+  affected the framework's own migration and installed-version bookkeeping when a
+  plugin loops over sites (for example on network activation): later sites could
+  skip their migrations and be saved with the first site's migration list. The
+  cache is now keyed by site ID. A subclass that reads the protected static
+  `OptionManager::$cache` directly will see the new
+  `[site_id][option_name]` shape.
+
 ## [3.4.0]
 
 ### Added

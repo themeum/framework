@@ -3,6 +3,7 @@
 namespace Framework\Tests\Unit\Managers;
 
 use Framework\Managers\OptionManager;
+use Framework\Tests\Support\Database\TestWpdb;
 use Framework\Tests\Unit\TestCase;
 
 class OptionManagerTest extends TestCase
@@ -17,7 +18,11 @@ class OptionManagerTest extends TestCase
 
     protected function tearDown(): void
     {
-        unset($GLOBALS['framework_test_options'], $GLOBALS['framework_test_site_options']);
+        unset(
+            $GLOBALS['framework_test_options'],
+            $GLOBALS['framework_test_site_options'],
+            $GLOBALS['framework_test_blog_id']
+        );
 
         $cache = new \ReflectionProperty(OptionManager::class, 'cache');
         $cache->setAccessible(true);
@@ -79,5 +84,41 @@ class OptionManagerTest extends TestCase
         $manager->delete_site('mode');
 
         $this->assertSame('site-value', $manager->get('mode'));
+    }
+
+    public function test_get_after_switching_site_does_not_return_the_previous_sites_cached_value(): void
+    {
+        global $wpdb;
+
+        $manager = new OptionManager();
+
+        $GLOBALS['framework_test_blog_id'] = 1;
+        $manager->set('migrations', ['create_orders_table']);
+
+        $GLOBALS['framework_test_blog_id'] = 2;
+        $wpdb = new TestWpdb(['prefix' => 'wp_2_']);
+        $wpdb->rows_affected = 0;
+
+        $this->assertSame([], $manager->get('migrations', []));
+        $this->assertStringContainsString('wp_2_options', end($wpdb->queries));
+    }
+
+    public function test_each_site_keeps_its_own_cached_value(): void
+    {
+        $manager = new OptionManager();
+
+        $GLOBALS['framework_test_blog_id'] = 1;
+        $manager->set('mode', 'site-1');
+
+        $GLOBALS['framework_test_blog_id'] = 2;
+        $manager->set('mode', 'site-2');
+        $this->assertSame('site-2', $manager->get('mode'));
+
+        $GLOBALS['framework_test_blog_id'] = 1;
+        $this->assertSame('site-1', $manager->get('mode'));
+
+        $manager->delete('mode');
+        $GLOBALS['framework_test_blog_id'] = 2;
+        $this->assertSame('site-2', $manager->get('mode'));
     }
 }

@@ -23,9 +23,11 @@ use function Framework\without_prefix;
 class OptionManager
 {
     /**
-     * The cache of the options.
+     * The cache of the options, keyed by site ID and then by option name.
      *
-     * @var array
+     * Keying by site keeps switch_to_blog() from serving one site's values to another.
+     *
+     * @var array<int, array<string, mixed>>
      *
      * @since 1.0.0
      */
@@ -136,7 +138,7 @@ class OptionManager
         $data = [];
 
         foreach ($options as $option_name) {
-            $data[$option_name] = static::$cache[$option_name];
+            $data[$option_name] = static::$cache[get_current_blog_id()][$option_name];
         }
 
         return new Collection($data);
@@ -183,7 +185,7 @@ class OptionManager
      */
     protected function update_cache($option)
     {
-        static::$cache[$option->option_name] = $option->option_value;
+        static::$cache[get_current_blog_id()][$option->option_name] = $option->option_value;
     }
 
     /**
@@ -197,7 +199,7 @@ class OptionManager
      */
     protected function remove_from_cache($option_name)
     {
-        unset(static::$cache[$option_name]);
+        unset(static::$cache[get_current_blog_id()][$option_name]);
     }
 
     /**
@@ -223,7 +225,7 @@ class OptionManager
      */
     protected function is_cached($option_name)
     {
-        return isset(static::$cache[$option_name]);
+        return isset(static::$cache[get_current_blog_id()][$option_name]);
     }
 
     /**
