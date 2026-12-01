@@ -777,6 +777,19 @@ if (!function_exists('update_site_option')) {
     }
 }
 
+if (!function_exists('delete_site_option')) {
+    function delete_site_option($name)
+    {
+        if (!array_key_exists($name, $GLOBALS['framework_test_site_options'] ?? [])) {
+            return false;
+        }
+
+        unset($GLOBALS['framework_test_site_options'][$name]);
+
+        return true;
+    }
+}
+
 if (!function_exists('get_site_transient')) {
     function get_site_transient($key)
     {

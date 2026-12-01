@@ -289,6 +289,61 @@ class OptionManager
     }
 
     /**
+     * Retrieve the value of a network option.
+     *
+     * Wraps get_site_option, which reads the network table on multisite and the
+     * options table on a single site. The static cache is bypassed on purpose:
+     * it is keyed by name only, so a network option would shadow a per-site option
+     * of the same name. WordPress already caches network options in the object cache.
+     *
+     * @param string $name The option key to retrieve.
+     * @param mixed|null $default The value to return if the option does not exist.
+     * @param bool $with_prefix Whether to prefix the name.
+     *
+     * @return mixed The value of the option or the default value.
+     *
+     * @since 3.4.0
+     */
+    public function get_site(string $name, $default = null, $with_prefix = true)
+    {
+        return get_site_option($this->prepare_option_name($name, $with_prefix), $default);
+    }
+
+    /**
+     * Set the value of a network option.
+     *
+     * Wraps update_site_option. Network options have no autoload, so unlike set
+     * there is no autoload parameter.
+     *
+     * @param string $name The option key to set.
+     * @param mixed $value The value to store for the option.
+     * @param bool $with_prefix Whether to prefix the name.
+     *
+     * @return bool True if the value was updated, false otherwise.
+     *
+     * @since 3.4.0
+     */
+    public function set_site(string $name, $value, $with_prefix = true)
+    {
+        return update_site_option($this->prepare_option_name($name, $with_prefix), $value);
+    }
+
+    /**
+     * Delete a network option.
+     *
+     * @param string $name The option key to delete.
+     * @param bool $with_prefix Whether to prefix the name.
+     *
+     * @return bool True if the option was deleted, false otherwise.
+     *
+     * @since 3.4.0
+     */
+    public function delete_site(string $name, $with_prefix = true)
+    {
+        return delete_site_option($this->prepare_option_name($name, $with_prefix));
+    }
+
+    /**
      * Generate the full option name with namespace prefix.
      *
      * Prepends the app prefix to the given option key.

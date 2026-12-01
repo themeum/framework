@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.0]
+
+### Added
+
+- Added `Option::get_site()`, `set_site()` and `delete_site()` for network options.
+  They wrap `get_site_option()`, `update_site_option()` and `delete_site_option()`,
+  apply the app prefix the same way as `get()`/`set()`/`delete()` (pass
+  `$with_prefix = false` for core names such as `active_sitewide_plugins`), and
+  work on a single site too, where WordPress stores them in `wp_options`. They do
+  not use the manager's in-memory cache, so a network option never shadows a
+  per-site option of the same name.
+
 ## [3.3.5]
 
 ### Added
