@@ -30,6 +30,29 @@ class QueryBuilderTest extends TestCase
         );
     }
 
+    public function test_nested_where_closure_compiles_without_operator(): void
+    {
+        set_error_handler(function (int $errno, string $message) {
+            throw new \ErrorException($message, 0, $errno);
+        }, E_DEPRECATED);
+
+        try {
+            $sql = $this->builder
+                ->from('products')
+                ->where(function ($query) {
+                    $query->where('status', 'published')->or_where('status', 'draft');
+                })
+                ->to_sql();
+        } finally {
+            restore_error_handler();
+        }
+
+        $this->assertSame(
+            'select * from `wp_products` where (`status` = %s or `status` = %s)',
+            $sql
+        );
+    }
+
     public function test_where_helpers_compile_expected_sql(): void
     {
         $sql = $this->builder

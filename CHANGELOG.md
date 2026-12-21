@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.2]
+
+### Fixed
+
+- `QueryBuilder` no longer raises "strtolower(): Passing null to parameter #1"
+  on PHP 8.1+ when a `where`-style method is called without an operator, as in a
+  nested `where(function ($query) { ... })`. The operator and value check now
+  skips non-string operators, which can never match the operator list.
+
 ## [3.4.1]
 
 ### Fixed

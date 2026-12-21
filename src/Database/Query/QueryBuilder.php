@@ -4211,6 +4211,7 @@ class QueryBuilder
     protected function is_invalid_operator_and_value($operator, $value)
     {
         return is_null($value) &&
+            is_string($operator) &&
             in_array(strtolower($operator), $this->operators, true) &&
             !in_array(strtolower($operator), ['=', '<>', '!=']);
     }
