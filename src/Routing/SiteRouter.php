@@ -273,9 +273,10 @@ class SiteRouter
         $path = isset($wp->request) && $wp->request !== ''
             ? trim((string) $wp->request, '/')
             : Request::resolve_request_path(Superglobals::server());
+        $declined = [];
 
         foreach ($this->routes as $id => $route) {
-            if ($route->get_match_using() === Route::MATCH_PAGE) {
+            if ($route->get_match_using() === Route::MATCH_PAGE || isset($declined[$route->get_endpoint()])) {
                 continue;
             }
 
@@ -286,6 +287,18 @@ class SiteRouter
 
             if (!preg_match('#' . $pattern . '#', $path, $matches)) {
                 continue;
+            }
+
+            if ($route->get_condition() !== null) {
+                if (strtoupper($route->get_method()) !== Request::resolve_method(Superglobals::server())) {
+                    continue;
+                }
+
+                // A sibling on this path for another method would be swapped back to this route later.
+                if (!$this->condition_accepts($route, $param_names, $matches, $wp)) {
+                    $declined[$route->get_endpoint()] = true;
+                    continue;
+                }
             }
 
             $query_vars = [$this->namespace . '_route' => $id];
@@ -299,6 +312,29 @@ class SiteRouter
 
             return;
         }
+    }
+
+    /**
+     * Ask a path-matched route's when() condition whether it takes the parsed request.
+     *
+     * @param Route $route The route whose pattern matched.
+     * @param array $param_names Path param names in pattern order.
+     * @param array $matches The preg_match() result for the request path.
+     * @param \WP $wp Main WordPress request object, still as WordPress parsed it.
+     *
+     * @return bool
+     *
+     * @since 3.5.0
+     */
+    protected function condition_accepts(Route $route, array $param_names, array $matches, $wp)
+    {
+        $params = [];
+
+        foreach ($param_names as $index => $name) {
+            $params[$name] = $matches[$index + 1] ?? '';
+        }
+
+        return (bool) call_user_func($route->get_condition(), $params, $wp);
     }
 
     /**
@@ -480,6 +516,19 @@ class SiteRouter
 
         foreach ($route->get_param_validators() as $name => $validator) {
             if (!call_user_func($validator, $params[$name] ?? null)) {
+                SiteExceptionHandler::handle(new Exception('Not Found', 404));
+            }
+        }
+
+        // Under parse_request the condition already ran before the query was replaced.
+        if (
+            $this->routing_method === Route::ROUTING_REWRITE_RULES &&
+            $route->get_match_using() === Route::MATCH_PATH &&
+            $route->get_condition() !== null
+        ) {
+            global $wp;
+
+            if (!call_user_func($route->get_condition(), $params, $wp)) {
                 SiteExceptionHandler::handle(new Exception('Not Found', 404));
             }
         }

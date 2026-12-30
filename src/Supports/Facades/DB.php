@@ -17,9 +17,12 @@ use Framework\Facade;
 /**
  * Static proxy for the database manager resolved from the application container.
  *
- * @method static void begin_transaction()
- * @method static void commit()
- * @method static void rollback()
+ * @method static int|bool begin_transaction()
+ * @method static int|bool commit()
+ * @method static int|bool rollback(int|null $to_level = null)
+ * @method static mixed transaction(\Closure $callback)
+ * @method static int transaction_level()
+ * @method static void after_commit(callable $callback)
  * @method static \Framework\Database\Query\QueryBuilder table(string $table, string|null $as = null)
  * @method static \Framework\Database\Query\Expression raw($value)
  * @method static void enable_query_log()

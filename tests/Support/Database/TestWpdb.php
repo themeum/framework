@@ -16,6 +16,12 @@ class TestWpdb
 
     public $results = [];
 
+    public $query_results = [];
+
+    public $show_errors = true;
+
+    public $error_toggles = [];
+
     public function __construct(array $config = [])
     {
         $this->prefix = $config['prefix'] ?? 'wp_';
@@ -23,13 +29,28 @@ class TestWpdb
         $this->collate = $config['collate'] ?? 'utf8mb4_unicode_ci';
         $this->results = $config['results'] ?? [];
         $this->last_error = $config['last_error'] ?? '';
+        $this->query_results = $config['query_results'] ?? [];
     }
 
     public function query($query)
     {
         $this->queries[] = $query;
 
-        return true;
+        return array_key_exists($query, $this->query_results) ? $this->query_results[$query] : true;
+    }
+
+    public function hide_errors()
+    {
+        return $this->show_errors(false);
+    }
+
+    public function show_errors($show = true)
+    {
+        $previous = $this->show_errors;
+        $this->show_errors = $show;
+        $this->error_toggles[] = $show;
+
+        return $previous;
     }
 
     public function get_results($query, $output = null)

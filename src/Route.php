@@ -208,6 +208,15 @@ class Route
     protected $param_validators = [];
 
     /**
+     * Condition from when() that decides whether a path-matched site route takes the request.
+     *
+     * @var callable|null
+     *
+     * @since 3.5.0
+     */
+    protected $condition = null;
+
+    /**
      * Parsed URI segments.
      *
      * @var array
@@ -683,6 +692,29 @@ class Route
 
         $this->patterns[$name] = (string) $regex;
         $this->param_types[$name] = (string) $regex;
+
+        return $this;
+    }
+
+    /**
+     * Let a path-matched site route decline a request it matches.
+     *
+     * The condition receives the path params by name and the WP object. With
+     * ROUTING_PARSE_REQUEST it runs before the route touches the WordPress query,
+     * so a falsy result hands the request to the next route and then back to
+     * WordPress. With ROUTING_REWRITE_RULES WordPress has already lost its own
+     * match, so a falsy result gives a 404. match_page() routes and REST routes
+     * ignore the condition. A second call replaces the first condition.
+     *
+     * @param callable $condition Receives (array $params, \WP|null $wp); truthy keeps the route.
+     *
+     * @return $this
+     *
+     * @since 3.5.0
+     */
+    public function when(callable $condition)
+    {
+        $this->condition = $condition;
 
         return $this;
     }
@@ -1578,6 +1610,18 @@ class Route
     public function get_param_validators()
     {
         return $this->param_validators;
+    }
+
+    /**
+     * Get the condition set by when().
+     *
+     * @return callable|null
+     *
+     * @since 3.5.0
+     */
+    public function get_condition()
+    {
+        return $this->condition;
     }
 
     /**

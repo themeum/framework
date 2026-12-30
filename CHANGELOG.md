@@ -5,6 +5,36 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.5.0]
+
+### Added
+
+- Nested transactions. `DB::begin_transaction()` inside an open transaction now
+  creates a savepoint (`SAVEPOINT trans{n}`); the matching `commit()` releases
+  it and `rollback()` returns to it. A single-level transaction sends exactly
+  the same SQL as before.
+- `DB::transaction(Closure $callback)` runs the closure in a transaction,
+  rolls back and rethrows on any `Throwable`, and returns the closure's value.
+- `DB::after_commit(callable $callback)` runs a callback after the outermost
+  commit, or at once when no transaction is open. A failing callback is logged.
+- `DB::transaction_level()`, and an optional `$to_level` on `DB::rollback()`.
+- The queue worker rolls back any transaction a job left open, and logs it,
+  before it writes the job record.
+- `Route::when(callable $condition)` lets a path-matched site route decline a
+  request. With `ROUTING_PARSE_REQUEST` a falsy condition leaves the WordPress
+  query untouched, so the next route or WordPress itself handles the request;
+  with `ROUTING_REWRITE_RULES` it gives a 404. See
+  [docs/routing-examples.md](docs/routing-examples.md).
+
+### Changed
+
+- **An outer rollback now also removes the work of an inner transaction**, even
+  one that already committed. Before, a nested `begin_transaction()` sent a
+  second `START TRANSACTION`, which silently committed the outer work.
+- The outermost `commit()` throws a `RuntimeException` and rolls back when a
+  savepoint of the transaction was lost (deadlock, DDL), instead of reporting
+  success. See [docs/transactions.md](docs/transactions.md).
+
 ## [3.4.2]
 
 ### Fixed
