@@ -2,6 +2,7 @@
 
 namespace Framework\Tests\Unit\Queue;
 
+use Framework\Database\Connection\Connection;
 use Framework\Queue\Events\JobFailed;
 use Framework\Queue\Events\JobProcessed;
 use Framework\Queue\Events\JobProcessing;
@@ -9,10 +10,12 @@ use Framework\Tests\Support\Queue\Jobs\AttemptsJob;
 use Framework\Tests\Support\Queue\Jobs\FailedThrowsJob;
 use Framework\Tests\Support\Queue\Jobs\InjectedJob;
 use Framework\Tests\Support\Queue\Jobs\Journal;
+use Framework\Tests\Support\Queue\Jobs\LeakyTransactionJob;
 use Framework\Tests\Support\Queue\Jobs\ReleasingJob;
 use Framework\Tests\Support\Queue\Jobs\SelfFailingJob;
 use Framework\Tests\Support\Queue\Jobs\SendEmail;
 use Framework\Tests\Support\Queue\Jobs\ThrowingJob;
+use Framework\Tests\Support\Queue\Jobs\TransactionalJob;
 
 class WorkerTest extends QueueTestCase
 {
@@ -206,6 +209,25 @@ class WorkerTest extends QueueTestCase
         $this->assertSame([1, 2], Journal::values('attempts'));
         $this->assertCount(0, $this->queue->rows);
         $this->assertCount(0, $this->queue->failed);
+    }
+
+    public function test_a_job_that_leaves_a_transaction_open_is_rolled_back_before_its_record_is_written(): void
+    {
+        global $wpdb;
+
+        $this->app->instance(Connection::class, $this->make_test_connection());
+
+        LeakyTransactionJob::dispatch();
+        TransactionalJob::dispatch();
+        $this->worker->run();
+
+        $this->assertSame([0], Journal::values('level_when_failed'));
+        $this->assertCount(1, $this->queue->failed);
+        $this->assertStringContainsString('fatal inside a transaction', $this->queue->failed[1]['exception']);
+        $this->assertStringContainsString(LeakyTransactionJob::class . '] left a database transaction open', $this->log->errors[0]);
+
+        $this->assertSame([1], Journal::values('saved'));
+        $this->assertSame(['START TRANSACTION', 'ROLLBACK', 'START TRANSACTION', 'COMMIT'], $wpdb->queries);
     }
 
     public function test_handle_receives_container_resolved_dependencies(): void

@@ -20,6 +20,7 @@ use Framework\Exceptions\QueueException;
 use Framework\Queue\Events\JobFailed;
 use Framework\Queue\Events\JobProcessed;
 use Framework\Queue\Events\JobProcessing;
+use Framework\Supports\Facades\DB;
 use Framework\Supports\Facades\Log;
 use ReflectionClass;
 use ReflectionMethod;
@@ -176,15 +177,19 @@ class Worker
         }
 
         $job->set_job_record($record);
+        $transaction_level = DB::transaction_level();
         $this->fire(JobProcessing::class, [$record, $job]);
 
         try {
             $this->call_handle($job);
         } catch (Throwable $exception) {
+            $this->restore_transaction_level($transaction_level, $job);
             $this->handle_exception($record, $job, $envelope, $exception);
 
             return;
         }
+
+        $this->restore_transaction_level($transaction_level, $job);
 
         if ($record->has_failed()) {
             $this->fail_job($record, $job, $record->failure());
@@ -200,6 +205,39 @@ class Worker
 
         $this->queue->delete($record->id());
         $this->fire(JobProcessed::class, [$record, $job]);
+    }
+
+    /**
+     * Roll back any transaction level a job left open, before the worker writes its record.
+     *
+     * A job that catches only Exception can leave a transaction open after an
+     * Error. Every later begin_transaction() in this process would then be a
+     * savepoint whose commit never reaches the database, so the job record and
+     * every following job would be lost when the process ends.
+     *
+     * @param int $level The level before the job ran.
+     * @param \Framework\Contracts\ShouldQueue $job The job.
+     *
+     * @return void
+     *
+     * @since 3.5.0
+     */
+    protected function restore_transaction_level($level, ShouldQueue $job)
+    {
+        if (DB::transaction_level() === $level) {
+            return;
+        }
+
+        DB::rollback($level);
+
+        try {
+            Log::error(sprintf(
+                'Queued job [%s] left a database transaction open; it was rolled back.',
+                get_class($job)
+            ));
+        } catch (Throwable $ignored) {
+            // A log that cannot be written must not stop the worker.
+        }
     }
 
     /**

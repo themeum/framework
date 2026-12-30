@@ -23,8 +23,10 @@ use Framework\Database\Query\QueryCompiler;
 use Framework\Database\Schema\Compiler as SchemaCompiler;
 use Framework\Exceptions\QueryException;
 use Framework\Exceptions\UniqueConstraintViolationException;
+use Framework\Supports\Facades\Log;
 use Exception;
 use RuntimeException;
+use Throwable;
 
 use function Framework\collection;
 use function Framework\Polyfill\str_contains;
@@ -77,6 +79,33 @@ class Connection
      * @since 1.0.0
      */
     protected $total_query_duration = 0.0;
+
+    /**
+     * The open transaction level: 0 for none, 1 for a transaction, more for savepoints.
+     *
+     * @var int
+     *
+     * @since 3.5.0
+     */
+    protected $transactions = 0;
+
+    /**
+     * The after-commit callbacks, keyed by the level that registered them.
+     *
+     * @var array<int, callable[]>
+     *
+     * @since 3.5.0
+     */
+    protected $after_commit_callbacks = [];
+
+    /**
+     * Whether a ROLLBACK TO SAVEPOINT failed, so part of the transaction's work is gone.
+     *
+     * @var bool
+     *
+     * @since 3.5.0
+     */
+    protected $transaction_lost = false;
 
     /**
      * Initialize the connection with the given configuration.
@@ -133,48 +162,282 @@ class Connection
     }
 
     /**
-     * Begin a new database transaction.
+     * Begin a database transaction, or a savepoint when one is already open.
      *
-     * Delegates to PDO::beginTransaction and returns its boolean result.
-     * Transactions allow grouping multiple statements into an atomic unit.
+     * MySQL does not nest transactions: a second START TRANSACTION commits the
+     * first. So only the outermost call starts one; a nested call creates
+     * savepoint trans{n}, named after the new level, which the matching commit()
+     * releases and rollback() returns to. The level is counted even when the
+     * statement fails, so the caller's commit() or rollback() stays balanced.
      *
-     * @return bool True on success; false on failure
+     * The level lives on this connection only. Two plugins that each bundle
+     * their own copy of the framework share $wpdb but not the level, so one can
+     * still commit the other's transaction. Transactions opened with raw SQL
+     * are not detected either.
+     *
+     * @return int|bool The wpdb result: 0 on success, false on failure.
      *
      * @since 1.0.0
      */
     public function begin_transaction()
     {
-        return $this->db->query('START TRANSACTION');
+        if ($this->transactions === 0) {
+            $this->reset_transaction_state();
+            $this->transactions = 1;
+
+            return $this->db->query('START TRANSACTION');
+        }
+
+        $this->transactions++;
+
+        return $this->run_savepoint_statement('SAVEPOINT trans' . $this->transactions);
     }
 
     /**
-     * Commit the current database transaction.
+     * Commit the current transaction level.
      *
-     * Finalizes the transaction and persists the changes. Returns the PDO
-     * boolean result indicating success.
+     * An inner level releases its savepoint and hands its after-commit
+     * callbacks to the parent level. The outermost level sends COMMIT and then
+     * runs every queued callback. A failed RELEASE is ignored: it happens after
+     * DDL has already committed the work implicitly.
      *
-     * @return bool True on success; false on failure
+     * @return int|bool The wpdb result: 0 on success, false on failure.
+     *
+     * @throws \RuntimeException When a savepoint of this transaction was lost; the work is rolled back.
      *
      * @since 1.0.0
      */
     public function commit()
     {
-        return $this->db->query('COMMIT');
+        if ($this->transactions === 0) {
+            return $this->db->query('COMMIT');
+        }
+
+        if ($this->transactions > 1) {
+            $level = $this->transactions;
+            $result = $this->run_savepoint_statement('RELEASE SAVEPOINT trans' . $level);
+
+            $this->transactions--;
+            $this->after_commit_callbacks[$this->transactions] = array_merge(
+                $this->after_commit_callbacks[$this->transactions] ?? [],
+                $this->after_commit_callbacks[$level] ?? []
+            );
+            unset($this->after_commit_callbacks[$level]);
+
+            return $result;
+        }
+
+        if ($this->transaction_lost) {
+            $this->db->query('ROLLBACK');
+            $this->reset_transaction_state();
+
+            throw new RuntimeException(
+                'The database transaction was rolled back because one of its savepoints was lost; '
+                . 'none of its work was saved.'
+            );
+        }
+
+        $result = $this->db->query('COMMIT');
+        $callbacks = $this->after_commit_callbacks[1] ?? [];
+
+        $this->reset_transaction_state();
+
+        if ($result === false) {
+            return $result;
+        }
+
+        $this->run_after_commit_callbacks($callbacks);
+
+        return $result;
     }
 
     /**
-     * Roll back the current database transaction.
+     * Roll back to the given transaction level, one level by default.
      *
-     * Reverts all changes made during the active transaction. Returns the PDO
-     * boolean result indicating whether the rollback succeeded.
+     * Level 0 sends ROLLBACK; a lower open level rolls back to its savepoint in
+     * one statement. Callbacks registered above the target level are dropped.
+     * A target that is negative or not below the current level does nothing.
+     * A failed ROLLBACK TO SAVEPOINT does not throw, because rollback() runs in
+     * catch blocks where an exception would hide the original error; instead the
+     * outermost commit() refuses to report success.
      *
-     * @return bool True on success; false on failure
+     * @param int|null $to_level The level to return to, or null for one level down.
+     *
+     * @return int|bool The wpdb result, or true when there was nothing to roll back to.
      *
      * @since 1.0.0
      */
-    public function rollback()
+    public function rollback($to_level = null)
     {
-        return $this->db->query('ROLLBACK');
+        if ($to_level === null) {
+            if ($this->transactions === 0) {
+                return $this->db->query('ROLLBACK');
+            }
+
+            $to_level = $this->transactions - 1;
+        }
+
+        $to_level = (int) $to_level;
+
+        if ($to_level < 0 || $to_level >= $this->transactions) {
+            return true;
+        }
+
+        if ($to_level === 0) {
+            $result = $this->db->query('ROLLBACK');
+            $this->reset_transaction_state();
+
+            return $result;
+        }
+
+        $result = $this->run_savepoint_statement('ROLLBACK TO SAVEPOINT trans' . ($to_level + 1));
+
+        if ($result === false) {
+            $this->transaction_lost = true;
+        }
+
+        foreach (array_keys($this->after_commit_callbacks) as $level) {
+            if ($level > $to_level) {
+                unset($this->after_commit_callbacks[$level]);
+            }
+        }
+
+        $this->transactions = $to_level;
+
+        return $result;
+    }
+
+    /**
+     * Run the callback inside a transaction and return its value.
+     *
+     * Any throwable from the callback rolls back the level it opened and is
+     * rethrown. The commit sits outside that guard: a commit that throws has
+     * already rolled back, and a second rollback would reach the caller's level.
+     *
+     * @param \Closure $callback Receives this connection.
+     *
+     * @return mixed The callback's return value.
+     *
+     * @throws \RuntimeException When the outermost COMMIT fails or a savepoint was lost.
+     *
+     * @since 3.5.0
+     */
+    public function transaction(Closure $callback)
+    {
+        $this->begin_transaction();
+
+        try {
+            $result = $callback($this);
+        } catch (Throwable $exception) {
+            $this->rollback();
+
+            throw $exception;
+        }
+
+        $is_outermost = $this->transactions === 1;
+
+        if ($this->commit() === false && $is_outermost) {
+            throw new RuntimeException(
+                sprintf('The database transaction could not be committed: %s', $this->db->last_error)
+            );
+        }
+
+        return $result;
+    }
+
+    /**
+     * Get the current transaction nesting level, 0 when none is open.
+     *
+     * @return int
+     *
+     * @since 3.5.0
+     */
+    public function transaction_level()
+    {
+        return $this->transactions;
+    }
+
+    /**
+     * Run the callback once the outermost transaction commits, or now when none is open.
+     *
+     * A rollback of the level that registered it drops it. A callback that
+     * throws is logged and does not stop the others, so commit() never reports
+     * failure for data that is already saved.
+     *
+     * @param callable $callback The callback to run.
+     *
+     * @return void
+     *
+     * @since 3.5.0
+     */
+    public function after_commit(callable $callback)
+    {
+        if ($this->transactions === 0) {
+            $this->run_after_commit_callbacks([$callback]);
+
+            return;
+        }
+
+        $this->after_commit_callbacks[$this->transactions][] = $callback;
+    }
+
+    /**
+     * Run the given after-commit callbacks, logging each failure.
+     *
+     * @param callable[] $callbacks The callbacks, in registration order.
+     *
+     * @return void
+     *
+     * @since 3.5.0
+     */
+    protected function run_after_commit_callbacks(array $callbacks)
+    {
+        foreach ($callbacks as $callback) {
+            try {
+                $callback();
+            } catch (Throwable $exception) {
+                try {
+                    Log::error(sprintf('An after-commit callback failed: %s', $exception->getMessage()));
+                } catch (Throwable $ignored) {
+                    // A log that cannot be written must not undo a commit that succeeded.
+                }
+            }
+        }
+    }
+
+    /**
+     * Run a savepoint statement with wpdb's error output hidden.
+     *
+     * Failures here are expected after a deadlock or DDL, and WP_DEBUG_DISPLAY
+     * would otherwise print HTML into a REST response.
+     *
+     * @param string $sql The savepoint statement.
+     *
+     * @return int|bool The wpdb result.
+     *
+     * @since 3.5.0
+     */
+    protected function run_savepoint_statement($sql)
+    {
+        $show_errors = $this->db->hide_errors();
+        $result = $this->db->query($sql);
+        $this->db->show_errors($show_errors);
+
+        return $result;
+    }
+
+    /**
+     * Forget the transaction level, the queued callbacks and the lost flag.
+     *
+     * @return void
+     *
+     * @since 3.5.0
+     */
+    protected function reset_transaction_state()
+    {
+        $this->transactions = 0;
+        $this->after_commit_callbacks = [];
+        $this->transaction_lost = false;
     }
 
     /**

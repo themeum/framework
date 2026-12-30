@@ -6,6 +6,7 @@ use Example\App\Http\Controllers\BlogController;
 use Example\App\Http\Controllers\EventsController;
 use Example\App\Http\Controllers\SpeakersController;
 use Example\App\Http\Controllers\TestController;
+use Example\App\Http\Controllers\TransactionController;
 use Example\App\Http\Requests\ExampleRequest;
 use Example\App\Models\Blog;
 use Example\App\Models\Event;
@@ -95,6 +96,13 @@ Route::get('/check', function (Request $request) {
 
 
 Route::get('/new-route', [TestController::class, 'get']);
+
+/*
+ * Nested transactions (savepoints) and DB::after_commit(). Each scenario reports
+ * the rows it expected to keep next to the rows it actually kept, then the demo
+ * rows are deleted. See docs/transactions.md.
+ */
+Route::get('/transaction', [TransactionController::class, 'index']);
 
 /*
  * Validator stress test. Public, no middleware.
