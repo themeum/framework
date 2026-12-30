@@ -247,6 +247,42 @@ Route::get('coupons/{code}', [CouponController::class, 'show'])
 
 **Expected:** Invalid params fail matching (404). Valid params are sanitized and injected into the Request / controller.
 
+### `->when()` conditions
+
+A path pattern such as `brands/{slug}` also matches addresses that WordPress
+already owns, for example a published page at `/brands/arden`. `->when()` lets
+the route decline such a request:
+
+```php
+Route::get('brands/{listing_slug}', [SiteController::class, 'listing_page'])
+    ->as_site()
+    ->when(function (array $params, $wp) {
+        return !existing_content($wp) && brand_exists($params['listing_slug']);
+    })
+    ->name('listing.brands');
+```
+
+The condition receives the path params by name and the `WP` object. A truthy
+result keeps the route; a second `->when()` call replaces the first.
+
+**`where()` versus `when()`:** a failing `where()` validator rejects the request
+with a 404. A falsy `when()` gives the request back: the router tries the next
+registered route, and if none takes it, WordPress shows its own page or its own
+404.
+
+- **Only with `Route::ROUTING_PARSE_REQUEST`.** The condition runs in
+  `parse_request` before the route touches the query, and it gets the raw
+  matched strings and `$wp` exactly as WordPress parsed it. With
+  `Route::ROUTING_REWRITE_RULES`, WordPress has already replaced its own match,
+  so a falsy result gives a 404, as a failed `where()` validator does. There the
+  condition runs after the `where()` validators, with the sanitized params and
+  the global `$wp`.
+- **A decline covers the whole path.** When a route declines, later routes with
+  the same endpoint but another HTTP method are skipped too. Routes on other
+  paths still get their turn.
+- **Path-matched site routes only.** `->match_page()` routes and REST routes
+  ignore the condition.
+
 ---
 
 
@@ -797,6 +833,13 @@ Route::site(function () {
 Route::get('dashboard', [DashboardController::class, 'index'])
     ->as_site()
     ->name('dashboard');
+
+// Decline a request and let the next route or WordPress handle it
+Route::get('brands/{slug}', [BrandController::class, 'show'])
+    ->as_site()
+    ->when(function (array $params, $wp) {
+        return brand_exists($params['slug']);
+    });
 
 // URL + active check
 Route::site_url('products.show', ['id' => 5]);

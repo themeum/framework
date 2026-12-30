@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DB::transaction_level()`, and an optional `$to_level` on `DB::rollback()`.
 - The queue worker rolls back any transaction a job left open, and logs it,
   before it writes the job record.
+- `Route::when(callable $condition)` lets a path-matched site route decline a
+  request. With `ROUTING_PARSE_REQUEST` a falsy condition leaves the WordPress
+  query untouched, so the next route or WordPress itself handles the request;
+  with `ROUTING_REWRITE_RULES` it gives a 404. See
+  [docs/routing-examples.md](docs/routing-examples.md).
 
 ### Changed
 
